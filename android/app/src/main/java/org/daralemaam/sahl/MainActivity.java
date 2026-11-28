@@ -46,7 +46,7 @@ import org.json.JSONObject;
 /** «السهل الممتنع»: يعرض تطبيق الويب من assets/www عبر أصل https ثابت، فيعمل دون إنترنت. */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int BG = 0xFF0B0805;
+    private static final int BG = 0xFF173A2B;
     private static final int PICK = 41;
 
     private WebView web;

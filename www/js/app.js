@@ -95,15 +95,15 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const S = {
   docs: [], cur: null,
   tool: 'hand',
-  color: { marker: '#ffd54a', pen: '#e53935', text: '#1a237e' },
+  color: { marker: '#f3d36b', pen: '#b03a2e', text: '#1f4e79' },
   width: { marker: 16, pen: 2.5 },
   mode: localStorage.getItem('sahl.mode') || 'normal',
   stamp: null,
 };
 const COLORS = {
-  marker: ['#ffd54a', '#7CFC9A', '#7fd3ff', '#ff9ec7', '#ffb26b'],
-  pen: ['#e53935', '#1565c0', '#2e7d32', '#111111', '#8e24aa', '#ef6c00'],
-  text: ['#1a237e', '#b71c1c', '#1b5e20', '#111111', '#6a1b9a'],
+  marker: ['#f3d36b', '#a9d8b8', '#a8cbe6', '#e2c2a4', '#c9c3e0'],
+  pen: ['#b03a2e', '#1f4e79', '#24553f', '#1d2622', '#7a5c2e', '#5b4b8a'],
+  text: ['#1f4e79', '#b03a2e', '#24553f', '#1d2622', '#7a5c2e'],
 };
 const STAMPS = [
   { label: 'تم الاطلاع', color: '#1565c0' },
@@ -255,15 +255,16 @@ async function renderRecent() {
       </button>
       <button class="rdel" aria-label="أزل من القائمة"><svg><use href="#i-trash"/></svg></button>`;
     $('.rmain', el).onclick = () => openRecent(m);
-    $('.rdel', el).onclick = async () => {
-      const v = await dialog({
-        title: 'إزالة من القائمة',
-        body: `<p>ستُزال «${esc(m.name)}» من آخر الملفات${n ? '، وتُحذف تعليقاتك عليه (' + fmtNum(n) + ')' : ''}. الملف الأصلي في هاتفك يبقى كما هو.</p>`,
-        actions: [{ label: 'أزل', value: 'del', cls: 'danger' }, { label: 'إلغاء', value: 'cancel' }],
-      });
-      if (v !== 'del') return;
+    const del = $('.rdel', el);
+    del.onclick = async () => {
+      if (!del.classList.contains('arm')) {
+        del.classList.add('arm'); del.textContent = 'اضغط للتأكيد'; Sound.tap(); vibrate(15);
+        clearTimeout(del._t); del._t = setTimeout(() => { del.classList.remove('arm'); del.innerHTML = '<svg><use href="#i-trash"/></svg>'; }, 4000);
+        return;
+      }
+      clearTimeout(del._t);
       await DB.del('meta', m.key); await DB.del('files', m.key);
-      renderRecent(); toast('أُزيل من القائمة');
+      Sound.pop(); renderRecent(); toast(n ? 'أُزيل الملف وتعليقاته من القائمة' : 'أُزيل من القائمة');
     };
     list.appendChild(el);
   });
@@ -640,7 +641,7 @@ function drawAnnots(i) {
       g.setAttribute('transform', `translate(${a.x} ${a.y}) rotate(-8)`);
       svgEl('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: 7, fill: 'rgba(255,255,255,.08)', stroke: a.color, 'stroke-width': 2.6 }, g);
       svgEl('rect', { x: -w / 2 + 4, y: -h / 2 + 4, width: w - 8, height: h - 8, rx: 5, fill: 'none', stroke: a.color, 'stroke-width': 1 }, g);
-      const t = svgEl('text', { x: 0, y: -1, fill: a.color, 'font-size': 20, 'font-family': 'El Messiri, Tajawal, serif', 'font-weight': 700, 'text-anchor': 'middle', direction: 'rtl' }, g);
+      const t = svgEl('text', { x: 0, y: -1, fill: a.color, 'font-size': 20, 'font-family': 'Tajawal, sans-serif', 'font-weight': 700, 'text-anchor': 'middle', direction: 'rtl' }, g);
       t.textContent = a.label;
       const d = svgEl('text', { x: 0, y: 15, fill: a.color, 'font-size': 10, 'font-family': 'Tajawal, sans-serif', 'text-anchor': 'middle', direction: 'rtl' }, g);
       d.textContent = a.date;
@@ -649,7 +650,7 @@ function drawAnnots(i) {
 }
 let mctx;
 function measure(s, size, bold) { mctx ||= document.createElement('canvas').getContext('2d'); mctx.font = textFont(size, bold); return mctx.measureText(s).width; }
-function stampW(a) { mctx ||= document.createElement('canvas').getContext('2d'); mctx.font = '700 20px "El Messiri", Tajawal'; return Math.max(120, mctx.measureText(a.label).width + 44); }
+function stampW(a) { mctx ||= document.createElement('canvas').getContext('2d'); mctx.font = '700 20px Tajawal'; return Math.max(120, mctx.measureText(a.label).width + 44); }
 
 function addAnnot(i, a, record = true) {
   const doc = S.cur;
@@ -914,7 +915,7 @@ selPop.addEventListener('click', async e => {
       const R = [(rect.left - pr.left) * fx, (rect.top - pr.top) * fy, rect.width * fx, rect.height * fy];
       (byPage.get(i) || byPage.set(i, []).get(i)).push(R);
     }
-    const colors = { hl: '#ffd54a', ul: '#1565c0', st: '#d32f2f' };
+    const colors = { hl: '#f3d36b', ul: '#1565c0', st: '#d32f2f' };
     const text = sel.toString().trim().slice(0, 300);
     for (const [i, rects] of byPage) addAnnot(i, { type: act, rects: mergeRects(rects), color: colors[act], text });
     if (byPage.size) { Sound.ok(); vibrate(12); }
@@ -1200,7 +1201,7 @@ function paintAnnots(ctx, list) {
       ctx.strokeStyle = a.color; ctx.lineWidth = 2.6; rr(ctx, -w / 2, -h / 2, w, h, 7); ctx.stroke();
       ctx.lineWidth = 1; rr(ctx, -w / 2 + 4, -h / 2 + 4, w - 8, h - 8, 5); ctx.stroke();
       ctx.fillStyle = a.color; ctx.textAlign = 'center'; ctx.direction = 'rtl';
-      ctx.font = '700 20px "El Messiri", Tajawal'; ctx.fillText(a.label, 0, -1);
+      ctx.font = '700 20px Tajawal'; ctx.fillText(a.label, 0, -1);
       ctx.font = '400 10px Tajawal'; ctx.fillText(a.date, 0, 15);
     }
     ctx.restore();
@@ -1344,7 +1345,7 @@ document.addEventListener('drop', async e => {
 applyMode(); paintSound(); updateUndo();
 renderRecent();
 const hasIncoming = !!(Bridge?.hasIncoming && Bridge.hasIncoming());
-setTimeout(() => $('#splash').classList.add('gone'), hasIncoming ? 300 : 2300);
-setTimeout(() => $('#splash').remove(), hasIncoming ? 900 : 3000);
+setTimeout(() => $('#splash').classList.add('gone'), hasIncoming ? 200 : 1100);
+setTimeout(() => $('#splash').remove(), hasIncoming ? 700 : 1700);
 if (hasIncoming) window.sahlIncoming();
 window.__sahl = { S, openBytes };
