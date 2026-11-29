@@ -132,6 +132,20 @@ body.mode-paper .page canvas.pc{filter:sepia(.3) brightness(.98)}
 .page .annot .hit{pointer-events:auto;cursor:pointer}
 .viewer.erasing .page .annot *{pointer-events:auto;cursor:crosshair}
 .page .live{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+/* التدوير: التعليقات بإحداثيات الصفحة الأصلية تدور معها */
+.page[data-rot]>svg.annot,.page[data-rot]>svg.live{inset:auto;left:0;top:0;width:var(--uw);height:var(--uh);transform-origin:0 0}
+.page[data-rot="90"]>svg.annot,.page[data-rot="90"]>svg.live{transform:translateX(var(--uh)) rotate(90deg)}
+.page[data-rot="180"]>svg.annot,.page[data-rot="180"]>svg.live{transform:translate(var(--uw),var(--uh)) rotate(180deg)}
+.page[data-rot="270"]>svg.annot,.page[data-rot="270"]>svg.live{transform:translateY(var(--uw)) rotate(270deg)}
+.textLayer[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
+.textLayer[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
+.textLayer[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
+.spread.turn-r{animation:turnR .42s var(--ease) both}
+.spread.turn-l{animation:turnL .42s var(--ease) both}
+@keyframes turnR{from{opacity:.35;transform:rotate(-12deg) scale(.94)}to{opacity:1;transform:none}}
+@keyframes turnL{from{opacity:.35;transform:rotate(12deg) scale(.94)}to{opacity:1;transform:none}}
+.zoom.rot{margin-bottom:8px;width:max-content}
+.zoom.rot #btnRot.on{color:var(--g2);background:var(--mint3);border-radius:12px}
 .page .hits{position:absolute;inset:0;pointer-events:none;z-index:2}
 .page .hits i{position:absolute;background:rgba(56,150,220,.28);border-radius:2px}
 .page .hits i.cur{background:rgba(200,150,62,.5);box-shadow:0 0 0 2px var(--gold)}

@@ -163,7 +163,7 @@ async function openBytes(u8, name, opts = {}) {
   const doc = {
     id: uid(), key, name, size: u8.length, bytes: u8, pdf, numPages: pdf.numPages,
     sizes: [], annots: meta.annots || {}, bookmarks: meta.bookmarks || [], undo: [],
-    lastPage: meta.lastPage || 0, scale: meta.scale || 0, text: [], scrollTop: null, _lay: meta.lay || null,
+    lastPage: meta.lastPage || 0, scale: meta.scale || 0, text: [], scrollTop: null, _lay: meta.lay || null, rot: [90, 180, 270].includes(meta.rot) ? meta.rot : 0,
   };
   S.docs.push(doc);
   const p1 = await pdf.getPage(1); const v1 = p1.getViewport({ scale: 1 });
@@ -223,7 +223,7 @@ function saveMeta(doc, now) {
   clearTimeout(metaT[doc.key]);
   const go = () => DB.put('meta', doc.key, {
     key: doc.key, name: doc.name, size: doc.size, pages: doc.numPages, opened: Date.now(),
-    lastPage: doc.lastPage, scale: doc.scale, lay: doc._lay, annots: doc.annots, bookmarks: doc.bookmarks,
+    lastPage: doc.lastPage, scale: doc.scale, lay: doc._lay, rot: doc.rot || 0, annots: doc.annots, bookmarks: doc.bookmarks,
     thumb: doc.thumb, stored: doc.size <= MAX_STORE,
   });
   now ? go() : metaT[doc.key] = setTimeout(go, 600);
@@ -345,14 +345,17 @@ function switchDoc(doc) {
   if (doc.scrollTop != null) { viewer.scrollTop = doc.scrollTop; viewer.scrollLeft = doc.scrollLeft; }
   else goPage(doc.lastPage, false);
   $('#pageTotal').textContent = fmtNum(doc.numPages);
-  updateZoomLabel(); updateCurPage(); updateUndo();
+  updateZoomLabel(); updateRotLabel(); updateCurPage(); updateUndo();
   if (!$('#panel').hidden) renderPanel();
 }
+// مقاس الصفحة كما تُعرض بعد التدوير (٩٠ و٢٧٠ يتبادل فيهما العرض والطول)
+const turned = doc => (doc.rot || 0) % 180 !== 0;
+const dim = (doc, i) => { const s = doc.sizes[i] || doc.sizes[0]; return turned(doc) ? { w: s.h, h: s.w } : s; };
 function fitScale(doc) {
   const L = layoutNow(doc);
   if (L.per > 1) return clamp(spreadFit(doc, L.cols, L.rows), .25, 6);
   const w = viewer.clientWidth || innerWidth;
-  return clamp((w - 16) / doc.sizes[0].w, .25, 6);
+  return clamp((w - 16) / dim(doc, 0).w, .25, 6);
 }
 function buildPages() {
   const doc = S.cur;
@@ -383,10 +386,23 @@ function buildPages() {
   pageEls.forEach((el, i) => { sizePage(i); drawAnnots(i); io.observe(el); });
 }
 function sizePage(i) {
-  const doc = S.cur, s = doc.sizes[i], el = pageEls[i];
-  el.style.width = Math.round(s.w * doc.scale) + 'px';
-  el.style.height = Math.round(s.h * doc.scale) + 'px';
+  const doc = S.cur, s = doc.sizes[i], d = dim(doc, i), el = pageEls[i];
+  el.style.width = Math.round(d.w * doc.scale) + 'px';
+  el.style.height = Math.round(d.h * doc.scale) + 'px';
+  // طبقة التعليقات تبقى بإحداثيات الصفحة الأصلية وتدور معها
+  el.style.setProperty('--uw', Math.round(s.w * doc.scale) + 'px');
+  el.style.setProperty('--uh', Math.round(s.h * doc.scale) + 'px');
+  if (doc.rot) el.dataset.rot = doc.rot; else delete el.dataset.rot;
   $('svg.annot', el).setAttribute('viewBox', `0 0 ${s.w} ${s.h}`);
+}
+// من نقطة على الصفحة المعروضة (بوحدات الصفحة) إلى إحداثيات الصفحة الأصلية
+function unrot(doc, i, X, Y) {
+  const s = doc.sizes[i], r = doc.rot || 0;
+  return r === 90 ? [Y, s.h - X] : r === 180 ? [s.w - X, s.h - Y] : r === 270 ? [s.w - Y, X] : [X, Y];
+}
+function screenToPage(el, cx, cy) {
+  const r = el.getBoundingClientRect(), i = +el.dataset.i, d = dim(S.cur, i);
+  return unrot(S.cur, i, (cx - r.left) / r.width * d.w, (cy - r.top) / r.height * d.h);
 }
 function onIntersect(entries) {
   for (const e of entries) {
@@ -417,7 +433,7 @@ async function renderPage(doc, i) {
   const page = await doc.pdf.getPage(i + 1);
   const base = page.getViewport({ scale: 1 });
   setSize(doc, i, base.width, base.height);
-  const vp = page.getViewport({ scale });
+  const vp = page.getViewport({ scale, rotation: (page.rotate + (doc.rot || 0)) % 360 });
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   let out = dpr; const MAXPX = 14e6;
   if (vp.width * vp.height * out * out > MAXPX) out = Math.sqrt(MAXPX / (vp.width * vp.height));
@@ -630,7 +646,7 @@ function arrangements(per, orient) {
   return per === 2 ? [[1, 2], [2, 1]] : [[2, 2], [4, 1], [1, 4]];
 }
 function spreadFit(doc, cols, rows) {
-  const s = doc.sizes[Math.min(1, doc.numPages - 1)] || doc.sizes[0];
+  const s = dim(doc, Math.min(1, doc.numPages - 1));
   const vw = (viewer.clientWidth || innerWidth) - 16, vh = (viewer.clientHeight || innerHeight) - 24;
   return Math.min((vw - GAP_IN * (cols - 1)) / (cols * s.w), (vh - GAP_IN * (rows - 1)) / (rows * s.h));
 }
@@ -736,6 +752,26 @@ async function layoutDialog() {
   relayout();
 }
 $('#btnLayout').onclick = () => { Sound.tap(); closeAllPop(); layoutDialog(); };
+
+/* ───────── تدوير العرض: يمينًا ويسارًا في الاتجاهات الأربعة ───────── */
+const ROT_NAME = { 0: 'الوضع الأصلي', 90: 'مدوَّرة ربع دورة يمينًا', 180: 'مقلوبة رأسًا على عقب', 270: 'مدوَّرة ربع دورة يسارًا' };
+function rotateView(step) {
+  const doc = S.cur; if (!doc) return;
+  const p = curPage, wasFit = !doc._fitK || Math.abs(doc.scale - doc._fitK) < .01;
+  doc.rot = (((doc.rot || 0) + step) % 360 + 360) % 360;
+  if (wasFit) { doc.scale = fitScale(doc); doc._fitK = doc.scale; }
+  hideSelPop(); cancelStroke();
+  buildPages(); goPage(p, false); updateZoomLabel(); updateRotLabel(); saveMeta(doc);
+  const sp = spreadEls[pageEls[curPage]?._sp]; if (sp) { sp.classList.add(step > 0 ? 'turn-r' : 'turn-l'); setTimeout(() => sp.classList.remove('turn-r', 'turn-l'), 450); }
+  Sound.tap(); toast(ROT_NAME[doc.rot]);
+}
+function updateRotLabel() {
+  const r = S.cur?.rot || 0;
+  $('#btnRot').classList.toggle('on', !!r);
+  $('#btnRot').setAttribute('aria-label', 'دوّر يمينًا — ' + ROT_NAME[r]);
+}
+$('#btnRot').onclick = () => rotateView(90);
+$('#btnRotL').onclick = () => rotateView(-90);
 
 /* ───────── التعليقات: الرسم ───────── */
 function svgEl(tag, attrs, parent) {
@@ -912,10 +948,7 @@ function renderColorbar() {
   }
 }
 
-function pagePoint(el, e) {
-  const r = el.getBoundingClientRect(), s = S.cur.sizes[+el.dataset.i];
-  return [(e.clientX - r.left) / r.width * s.w, (e.clientY - r.top) / r.height * s.h];
-}
+function pagePoint(el, e) { return screenToPage(el, e.clientX, e.clientY); }
 
 // الرسم الحر
 let stroke = null;
@@ -1203,9 +1236,9 @@ selPop.addEventListener('click', async e => {
       const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
       const el = document.elementsFromPoint(cx, cy).find(x => x.classList?.contains('page'));
       if (!el) continue;
-      const pr = el.getBoundingClientRect(), i = +el.dataset.i, s = S.cur.sizes[i];
-      const fx = s.w / pr.width, fy = s.h / pr.height;
-      const R = [(rect.left - pr.left) * fx, (rect.top - pr.top) * fy, rect.width * fx, rect.height * fy];
+      const i = +el.dataset.i;
+      const [ax, ay] = screenToPage(el, rect.left, rect.top), [bx, by] = screenToPage(el, rect.right, rect.bottom);
+      const R = [Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay)];
       (byPage.get(i) || byPage.set(i, []).get(i)).push(R);
     }
     const colors = { hl: '#f3d36b', ul: '#1565c0', st: '#d32f2f' };
@@ -1422,6 +1455,8 @@ menu.addEventListener('click', e => {
   else if (m === 'goto') gotoDialog();
   else if (m === 'fit') { setScale(fitScale(S.cur)); S.cur._fitK = S.cur.scale; }
   else if (m === 'layout') layoutDialog();
+  else if (m === 'rotR') rotateView(90);
+  else if (m === 'rotL') rotateView(-90);
   else if (m === 'mode') cycleMode();
   else if (m === 'save') exportPdf('save');
   else if (m === 'share') exportPdf('share');
@@ -1526,7 +1561,7 @@ async function exportPdf(mode) {
   setLoading(true, 'تُجهَّز النسخة…');
   try {
     let out;
-    if (!pages.length) out = doc.bytes;
+    if (!pages.length && !doc.rot) out = doc.bytes;
     else {
       if (!window.PDFLib) throw new Error('pdf-lib');
       await document.fonts.ready;
@@ -1544,10 +1579,11 @@ async function exportPdf(mode) {
         const ang = Math.round(Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) * 180 / Math.PI);
         pd.getPage(i).drawImage(img, { x: p0[0], y: p0[1], width: vp.width, height: vp.height, rotate: degrees(ang) });
       }
+      if (doc.rot) for (const p of pd.getPages()) p.setRotation(degrees(((p.getRotation().angle || 0) + doc.rot) % 360));
       out = await pd.save();
     }
     setLoading(false);
-    const name = doc.name.replace(/\.pdf$/i, '') + (pages.length ? ' - بتعليقاتي' : '') + '.pdf';
+    const name = doc.name.replace(/\.pdf$/i, '') + (pages.length ? ' - بتعليقاتي' : doc.rot ? ' - مدوَّر' : '') + '.pdf';
     await deliver(name, out, 'application/pdf', mode);
   } catch (e) {
     console.error(e); setLoading(false); Sound.err();
@@ -1564,7 +1600,14 @@ async function exportImage() {
     const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
     await page.render({ canvasContext: ctx, viewport: vp }).promise;
     ctx.save(); ctx.scale(k, k); paintAnnots(ctx, doc.annots[curPage] || [], doc.sizes[curPage]); ctx.restore();
-    const bytes = await canvasBytes(c, 'image/jpeg', .92); c.width = c.height = 0;
+    let oc = c;
+    if (doc.rot) {
+      oc = document.createElement('canvas');
+      const t = doc.rot % 180 !== 0; oc.width = t ? c.height : c.width; oc.height = t ? c.width : c.height;
+      const o = oc.getContext('2d'); o.translate(oc.width / 2, oc.height / 2); o.rotate(doc.rot * Math.PI / 180); o.drawImage(c, -c.width / 2, -c.height / 2);
+      c.width = c.height = 0;
+    }
+    const bytes = await canvasBytes(oc, 'image/jpeg', .92); oc.width = oc.height = 0;
     setLoading(false);
     await deliver(doc.name.replace(/\.pdf$/i, '') + ' - صفحة ' + (curPage + 1) + '.jpg', bytes, 'image/jpeg', 'share');
   } catch (e) { console.error(e); setLoading(false); toast('تعذّر تصدير الصورة', 'err'); }
@@ -1619,6 +1662,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
   if (e.key === 'PageDown') { e.preventDefault(); stepView(1); }
   if (e.key === 'PageUp') { e.preventDefault(); stepView(-1); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === ']' || e.key === '[')) { e.preventDefault(); rotateView(e.key === ']' ? 90 : -90); }
   if (S.lay?.per > 1 && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); stepView(e.key === 'ArrowLeft' ? 1 : -1); }
 });
 document.addEventListener('pointerup', () => $$('.textLayer.selecting').forEach(t => t.classList.remove('selecting')));
