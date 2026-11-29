@@ -163,7 +163,7 @@ async function openBytes(u8, name, opts = {}) {
   const doc = {
     id: uid(), key, name, size: u8.length, bytes: u8, pdf, numPages: pdf.numPages,
     sizes: [], annots: meta.annots || {}, bookmarks: meta.bookmarks || [], undo: [],
-    lastPage: meta.lastPage || 0, scale: meta.scale || 0, text: [], scrollTop: null,
+    lastPage: meta.lastPage || 0, scale: meta.scale || 0, text: [], scrollTop: null, _lay: meta.lay || null,
   };
   S.docs.push(doc);
   const p1 = await pdf.getPage(1); const v1 = p1.getViewport({ scale: 1 });
@@ -223,7 +223,7 @@ function saveMeta(doc, now) {
   clearTimeout(metaT[doc.key]);
   const go = () => DB.put('meta', doc.key, {
     key: doc.key, name: doc.name, size: doc.size, pages: doc.numPages, opened: Date.now(),
-    lastPage: doc.lastPage, scale: doc.scale, annots: doc.annots, bookmarks: doc.bookmarks,
+    lastPage: doc.lastPage, scale: doc.scale, lay: doc._lay, annots: doc.annots, bookmarks: doc.bookmarks,
     thumb: doc.thumb, stored: doc.size <= MAX_STORE,
   });
   now ? go() : metaT[doc.key] = setTimeout(go, 600);
@@ -337,7 +337,10 @@ function switchDoc(doc) {
   if (S.cur) { S.cur.scrollTop = viewer.scrollTop; S.cur.scrollLeft = viewer.scrollLeft; }
   S.cur = doc; clearSearch(true); closeAllPop();
   renderTabs();
-  if (!doc.scale) doc.scale = fitScale(doc);
+  // إن تغيّرت طريقة العرض أو قُلب الجهاز منذ آخر مرة عُرض فيها هذا الملف فأعد ملاءمته
+  const L = layoutNow(doc);
+  if (doc._lay !== L.key && (doc._lay || L.per > 1)) { doc.scale = 0; doc.scrollTop = null; }
+  if (!doc.scale) { doc.scale = fitScale(doc); doc._fitK = doc.scale; }
   buildPages();
   if (doc.scrollTop != null) { viewer.scrollTop = doc.scrollTop; viewer.scrollLeft = doc.scrollLeft; }
   else goPage(doc.lastPage, false);
@@ -346,26 +349,37 @@ function switchDoc(doc) {
   if (!$('#panel').hidden) renderPanel();
 }
 function fitScale(doc) {
+  const L = layoutNow(doc);
+  if (L.per > 1) return clamp(spreadFit(doc, L.cols, L.rows), .25, 6);
   const w = viewer.clientWidth || innerWidth;
   return clamp((w - 16) / doc.sizes[0].w, .25, 6);
 }
 function buildPages() {
   const doc = S.cur;
   io && io.disconnect();
-  pagesEl.innerHTML = ''; pageEls = [];
+  pagesEl.innerHTML = ''; pageEls = []; spreadEls = [];
+  const L = layoutNow(doc); S.lay = L; doc._lay = L.key; lastLayW = viewer.clientWidth;
+  pagesEl.classList.toggle('multi', L.per > 1);
   io = new IntersectionObserver(onIntersect, { root: viewer, rootMargin: '120% 60%' });
   const frag = document.createDocumentFragment();
-  for (let i = 0; i < doc.numPages; i++) {
-    const el = document.createElement('div');
-    el.className = 'page'; el.dataset.i = i;
-    el.innerHTML = `<span class="ph">${fmtNum(i + 1)}</span>`;
-    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'annot');
-    svg.setAttribute('preserveAspectRatio', 'none');
-    el.appendChild(svg);
-    pageEls.push(el); frag.appendChild(el);
-    el._vis = false;
+  for (const grp of spreadGroups(doc, L.per)) {
+    // «الواجهة»: صفحة أو صفحتان أو أربع معًا، والأولى على اليمين كالكتاب العربي
+    const sp = document.createElement('div'); sp.className = 'spread';
+    sp.style.gridTemplateColumns = `repeat(${Math.min(L.cols, grp.length)}, max-content)`;
+    for (const i of grp) {
+      const el = document.createElement('div');
+      el.className = 'page'; el.dataset.i = i; el._sp = spreadEls.length;
+      el.innerHTML = `<span class="ph">${fmtNum(i + 1)}</span>`;
+      const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'annot');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      el.appendChild(svg);
+      pageEls.push(el); sp.appendChild(el);
+      el._vis = false;
+    }
+    spreadEls.push(sp); frag.appendChild(sp);
   }
   pagesEl.appendChild(frag);
+  updateSnap();
   pageEls.forEach((el, i) => { sizePage(i); drawAnnots(i); io.observe(el); });
 }
 function sizePage(i) {
@@ -389,8 +403,9 @@ async function pump() {
   // الأقرب إلى الصفحة الحالية أولًا
   const list = [...renderQ].filter(i => pageEls[i] && pageEls[i]._vis).sort((a, b) => Math.abs(a - curPage) - Math.abs(b - curPage));
   renderQ.clear();
-  list.slice(2).forEach(i => renderQ.add(i));
-  for (const i of list.slice(0, 2 - rendering)) {
+  const take = 2 - rendering;
+  list.slice(take).forEach(i => renderQ.add(i)); // ما لا يتسع له الآن يبقى في الطابور
+  for (const i of list.slice(0, take)) {
     rendering++;
     renderPage(doc, i).catch(e => console.warn(e)).finally(() => { rendering--; pump(); });
   }
@@ -479,6 +494,8 @@ function pageAtScroll() {
   const y = viewer.scrollTop + viewer.clientHeight * .35;
   let lo = 0, hi = pageEls.length - 1, ans = 0;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (pageEls[m].offsetTop <= y) { ans = m; lo = m + 1; } else hi = m - 1; }
+  // الصفحات المتجاورة في صف واحد لها الارتفاع نفسه: الحالية هي الأولى منها
+  while (ans > 0 && pageEls[ans - 1].offsetTop === pageEls[ans].offsetTop) ans--;
   return ans;
 }
 function updateCurPage() {
@@ -502,7 +519,8 @@ viewer.addEventListener('scroll', () => {
 function goPage(i, smooth = true) {
   i = clamp(i, 0, (S.cur?.numPages || 1) - 1);
   const el = pageEls[i]; if (!el) return;
-  viewer.scrollTo({ top: el.offsetTop - 8, behavior: smooth ? 'smooth' : 'auto' });
+  const t = S.lay?.per > 1 ? spreadEls[el._sp] : el;
+  viewer.scrollTo({ top: t.offsetTop - 8, behavior: smooth ? 'smooth' : 'auto' });
   if (!smooth) { curPage = i; updateCurPage(); }
 }
 async function goDest(dest) {
@@ -527,12 +545,12 @@ function setScale(ns, fx, fy) {
   viewer.scrollTop = (st + fy) * k - fy;
   pageEls.forEach(el => { if (el._scale) { el._scale = -1; } });
   pageEls.forEach((el, i) => { if (el._vis) queueRender(i); });
-  updateZoomLabel(); saveMeta(doc);
+  updateZoomLabel(); updateSnap(); saveMeta(doc);
 }
 function updateZoomLabel() { $('#zoomVal').textContent = fmtNum(Math.round((S.cur?.scale || 1) * 100)) + '٪'; }
 $('#zoomIn').onclick = () => { Sound.tap(); setScale(S.cur.scale * 1.25); };
 $('#zoomOut').onclick = () => { Sound.tap(); setScale(S.cur.scale / 1.25); };
-$('#zoomVal').onclick = () => { Sound.tap(); setScale(fitScale(S.cur)); };
+$('#zoomVal').onclick = () => { Sound.tap(); setScale(fitScale(S.cur)); S.cur._fitK = S.cur.scale; };
 
 // الضم بإصبعين للتكبير والتحريك
 (() => {
@@ -565,7 +583,7 @@ $('#zoomVal').onclick = () => { Sound.tap(); setScale(fitScale(S.cur)); };
       doc.scale = ns; pageEls.forEach((el, i) => sizePage(i));
       pageEls.forEach(el => { if (el._scale) el._scale = -1; });
       pageEls.forEach((el, i) => { if (el._vis) queueRender(i); });
-      updateZoomLabel(); saveMeta(doc);
+      updateZoomLabel(); updateSnap(); saveMeta(doc);
     }
     viewer.scrollLeft = (sl + fx) * kk - fx - dx;
     viewer.scrollTop = (st + fy) * kk - fy - dy;
@@ -595,6 +613,129 @@ async function gotoDialog() {
   if (n >= 1 && n <= doc.numPages) goPage(n - 1); else toast('اكتب رقمًا من ١ إلى ' + fmtNum(doc.numPages), 'err');
 }
 const toLatin = s => String(s).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+
+
+/* ───────── طريقة العرض: طولي وعرضي، صفحة أو صفحتان أو أربع ───────── */
+let spreadEls = [], lastLayW = 0, layT;
+const LAYOUT_DEF = { orient: 'auto', per: 1, cover: true };
+S.layout = (() => { try { return { ...LAYOUT_DEF, ...JSON.parse(localStorage.getItem('sahl.layout') || '{}') }; } catch (e) { return { ...LAYOUT_DEF }; } })();
+if (![1, 2, 4].includes(S.layout.per)) S.layout.per = 1;
+if (!['auto', 'portrait', 'landscape'].includes(S.layout.orient)) S.layout.orient = 'auto';
+const GAP_IN = 6; // المسافة بين صفحات الواجهة الواحدة
+// [أعمدة، صفوف] الممكنة لكل عدد
+function arrangements(per, orient) {
+  if (per === 1) return [[1, 1]];
+  if (orient === 'portrait') return per === 2 ? [[1, 2]] : [[2, 2]];
+  if (orient === 'landscape') return per === 2 ? [[2, 1]] : [[4, 1]];
+  return per === 2 ? [[1, 2], [2, 1]] : [[2, 2], [4, 1], [1, 4]];
+}
+function spreadFit(doc, cols, rows) {
+  const s = doc.sizes[Math.min(1, doc.numPages - 1)] || doc.sizes[0];
+  const vw = (viewer.clientWidth || innerWidth) - 16, vh = (viewer.clientHeight || innerHeight) - 24;
+  return Math.min((vw - GAP_IN * (cols - 1)) / (cols * s.w), (vh - GAP_IN * (rows - 1)) / (rows * s.h));
+}
+// التلقائي يختار الترتيب الذي تكبر فيه الصفحات أكثر، فيتبدّل وحده حين يُقلب الجهاز
+function layoutNow(doc = S.cur, lay = S.layout) {
+  const list = arrangements(lay.per, lay.orient);
+  let best = list[0], bs = -1;
+  if (doc && list.length > 1) for (const a of list) { const k = spreadFit(doc, a[0], a[1]); if (k > bs) { bs = k; best = a; } }
+  return { per: lay.per, cols: best[0], rows: best[1], key: lay.per + ':' + best.join('x') + (lay.per > 1 && lay.cover ? 'c' : '') };
+}
+function spreadGroups(doc, per) {
+  const g = [], n = doc.numPages; let i = 0;
+  if (per > 1 && S.layout.cover && n > 2) { g.push([0]); i = 1; }
+  for (; i < n; i += per) { const a = []; for (let j = i; j < Math.min(i + per, n); j++) a.push(j); g.push(a); }
+  return g;
+}
+function layName(L) {
+  if (L.per === 1) return 'صفحة واحدة';
+  if (L.per === 2) return L.cols === 2 ? 'صفحتان: يمين ويسار' : 'صفحتان: فوق وتحت';
+  return L.cols === 2 ? 'أربع صفحات: ٢ × ٢' : L.cols === 4 ? 'أربع صفحات في صف واحد' : 'أربع صفحات فوق بعضها';
+}
+// القلب شاشةً شاشة حين تكون الواجهة كلها ظاهرة
+function updateSnap() {
+  const d = S.cur;
+  viewer.classList.toggle('snap', !!(d && S.lay?.per > 1 && d.scale <= fitScale(d) * 1.02));
+}
+function relayout(quiet) {
+  const doc = S.cur; if (!doc) return;
+  const p = curPage;
+  S.docs.forEach(d => { if (d !== doc) { d.scale = 0; d.scrollTop = null; } });
+  doc.scale = fitScale(doc); doc._fitK = doc.scale;
+  buildPages(); goPage(p, false); updateZoomLabel(); saveMeta(doc);
+  if (!quiet) toast(layName(S.lay));
+}
+function onRotate() {
+  const doc = S.cur; if (!doc || $('#reader').hidden) return;
+  // لوحة المفاتيح تغيّر الارتفاع فقط؛ القلب يغيّر العرض
+  if (Math.abs(viewer.clientWidth - lastLayW) < 40) return;
+  const L = layoutNow(doc);
+  const wasFit = doc._fitK && Math.abs(doc.scale - doc._fitK) < .01;
+  if (L.key !== doc._lay) { relayout(true); toast('قُلب الجهاز: ' + layName(S.lay)); }
+  else if (wasFit && L.per > 1) relayout(true);
+  else lastLayW = viewer.clientWidth;
+}
+function stepView(d) {
+  if (!S.cur || !pageEls.length) return;
+  if (!(S.lay?.per > 1)) return goPage(curPage + d);
+  const k = clamp(pageEls[curPage]._sp + d, 0, spreadEls.length - 1);
+  const sp = spreadEls[k]; if (!sp) return;
+  sp.classList.remove('flip-next', 'flip-prev'); void sp.offsetWidth;
+  sp.classList.add(d > 0 ? 'flip-next' : 'flip-prev');
+  setTimeout(() => sp.classList.remove('flip-next', 'flip-prev'), 450);
+  goPage(+sp.firstChild.dataset.i, false); Sound.tap();
+}
+// السحب أفقيًا يقلب الواجهة كالكتاب العربي: اسحب نحو اليمين للتالية
+(() => {
+  let t0 = null;
+  viewer.addEventListener('touchstart', e => {
+    t0 = e.touches.length === 1 && S.tool === 'hand' && S.lay?.per > 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null;
+  }, { passive: true });
+  viewer.addEventListener('touchend', e => {
+    if (!t0 || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - t0.x, dy = e.changedTouches[0].clientY - t0.y, dt = Date.now() - t0.t; t0 = null;
+    if (viewer.scrollWidth > viewer.clientWidth + 4) return; // مكبّرة: السحب للتحريك لا للقلب
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 50 && dt < 600 && !getSelection().toString()) stepView(dx > 0 ? 1 : -1);
+  }, { passive: true });
+})();
+
+function layoutPreview(box, lay) {
+  const doc = S.cur, L = layoutNow(doc, lay);
+  const n = Math.min(L.per, 4);
+  box.innerHTML = `<div class="lay-mini" style="grid-template-columns:repeat(${L.cols},auto)">${
+    Array.from({ length: n }, (_, k) => `<i>${fmtNum(k + 1)}</i>`).join('')}</div><span>${layName(L)}</span>`;
+}
+async function layoutDialog() {
+  if (!S.cur) return;
+  const lay = { ...S.layout };
+  const w = document.createElement('div'); w.className = 'lay';
+  w.innerHTML = `
+    <div class="lay-row"><b>عدد الصفحات في الشاشة</b>
+      <div class="seg" data-k="per"><button type="button" data-v="1">صفحة</button><button type="button" data-v="2">صفحتان</button><button type="button" data-v="4">أربع</button></div></div>
+    <div class="lay-row"><b>الاتجاه</b>
+      <div class="seg" data-k="orient"><button type="button" data-v="auto">مع قلب الجهاز</button><button type="button" data-v="portrait">طولي</button><button type="button" data-v="landscape">عرضي</button></div>
+      <small class="lay-hint">طولي: الصفحات فوق بعضها. عرضي: صفحة يمين وصفحة يسار. «مع قلب الجهاز» يختار وحده كلما قلبت الجهاز.</small></div>
+    <label class="lay-check"><input type="checkbox" id="layCover"> الغلاف وحده، ثم تتجاور الصفحات كالكتاب المفتوح</label>
+    <div class="lay-prev" id="layPrev"></div>`;
+  const paint = () => {
+    $$('.seg button', w).forEach(b => b.classList.toggle('on', String(lay[b.parentNode.dataset.k]) === b.dataset.v));
+    w.classList.toggle('single', lay.per === 1);
+    $('#layCover', w).checked = !!lay.cover;
+    layoutPreview($('#layPrev', w), lay);
+  };
+  w.addEventListener('click', e => {
+    const b = e.target.closest('.seg button'); if (!b) return;
+    const k = b.parentNode.dataset.k; lay[k] = k === 'per' ? +b.dataset.v : b.dataset.v;
+    Sound.tap(); paint();
+  });
+  w.addEventListener('change', e => { if (e.target.id === 'layCover') { lay.cover = e.target.checked; paint(); } });
+  paint();
+  const v = await dialog({ title: 'طريقة العرض', body: w, actions: [{ label: 'اعرض هكذا', value: 'ok', cls: 'gold' }, { label: 'إلغاء', value: 'cancel' }] });
+  if (v !== 'ok') return;
+  S.layout = lay; try { localStorage.setItem('sahl.layout', JSON.stringify(lay)); } catch (e) {}
+  relayout();
+}
+$('#btnLayout').onclick = () => { Sound.tap(); closeAllPop(); layoutDialog(); };
 
 /* ───────── التعليقات: الرسم ───────── */
 function svgEl(tag, attrs, parent) {
@@ -1279,7 +1420,8 @@ menu.addEventListener('click', e => {
   const m = b.dataset.m;
   if (m === 'bookmark') { toggleBookmark(curPage); }
   else if (m === 'goto') gotoDialog();
-  else if (m === 'fit') setScale(fitScale(S.cur));
+  else if (m === 'fit') { setScale(fitScale(S.cur)); S.cur._fitK = S.cur.scale; }
+  else if (m === 'layout') layoutDialog();
   else if (m === 'mode') cycleMode();
   else if (m === 'save') exportPdf('save');
   else if (m === 'share') exportPdf('share');
@@ -1475,11 +1617,12 @@ document.addEventListener('keydown', e => {
   if ($('#reader').hidden || $('#dlg').open || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'f') { e.preventDefault(); $('#btnSearch').click(); }
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
-  if (e.key === 'PageDown') { e.preventDefault(); goPage(curPage + 1); }
-  if (e.key === 'PageUp') { e.preventDefault(); goPage(curPage - 1); }
+  if (e.key === 'PageDown') { e.preventDefault(); stepView(1); }
+  if (e.key === 'PageUp') { e.preventDefault(); stepView(-1); }
+  if (S.lay?.per > 1 && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); stepView(e.key === 'ArrowLeft' ? 1 : -1); }
 });
 document.addEventListener('pointerup', () => $$('.textLayer.selecting').forEach(t => t.classList.remove('selecting')));
-window.addEventListener('resize', () => { if (S.cur) updateCurPage(); });
+window.addEventListener('resize', () => { if (S.cur) updateCurPage(); clearTimeout(layT); layT = setTimeout(onRotate, 260); });
 
 // ملف وصل من «فتح بواسطة» في أندرويد
 window.sahlIncoming = async () => {
