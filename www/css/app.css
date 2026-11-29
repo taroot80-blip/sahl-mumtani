@@ -240,3 +240,20 @@ body.embed #btnHome,body.embed #btnAddTab{display:none}
 #reader.has-bar .float-left{bottom:calc(var(--bot) + 84px + var(--barh,52px))}
 #reader.has-bar .page-chip{bottom:calc(var(--bot) + 88px + var(--barh,52px))}
 .float-left,.page-chip{transition:bottom .2s cubic-bezier(.23,1,.32,1)}
+/* السبورة الذكية الكبيرة اللمسية (يضيف html.board سكربتُ التوافق في نسخة أندرويد) */
+html.board body{font-size:18px}
+html.board .toolbar{padding-top:8px}
+html.board .tool{height:78px;min-width:72px;font-size:16px;gap:6px}
+html.board .tool svg{width:32px;height:32px}
+html.board .icon-btn{width:60px;height:60px;border-radius:14px}
+html.board .icon-btn svg{width:30px;height:30px}
+html.board .tab{height:50px;max-width:300px;font-size:17px}
+html.board .zoom-val{height:56px;min-width:76px;font-size:18px}
+html.board .hero,html.board .recent{max-width:1000px}
+html.board .hero-card{padding:32px}
+html.board .brand h1{font-size:36px}
+html.board .brand p{font-size:18px}
+html.board .brand-mark{width:68px;height:68px}
+html.board .hero-hint{font-size:18px}
+html.board .rthumb{width:62px;height:80px}
+html.board .menu button{min-height:56px;font-size:18px}

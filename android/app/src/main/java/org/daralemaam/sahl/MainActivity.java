@@ -69,6 +69,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setTextZoom(100);
+        // الشاشات الكبيرة 4K: يسمح لسكربت التوافق بتكبير الواجهة
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.setWebViewClient(new AssetClient());
         web.setWebChromeClient(new Chrome());
