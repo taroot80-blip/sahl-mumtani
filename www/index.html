@@ -38,6 +38,8 @@
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.2"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6.5 3.5h11V21L12 16.5 6.5 21z"/></symbol>
     <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3.5" y="5" width="7.5" height="14" rx="1.2"/><rect x="13" y="5" width="7.5" height="14" rx="1.2"/></symbol>
+    <symbol id="i-rot-r" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4v4.5H15"/></symbol>
+    <symbol id="i-rot-l" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4v4.5H9"/></symbol>
     <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
     <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
     <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
@@ -120,6 +122,10 @@
   <div class="loading" id="loading" hidden><i class="spinner"></i><span id="loadingText">يُفتح الملف…</span></div>
 
   <div class="float-left">
+    <div class="zoom rot">
+      <button class="icon-btn sm" id="btnRot" aria-label="دوّر يمينًا"><svg><use href="#i-rot-r"/></svg></button>
+      <button class="icon-btn sm" id="btnRotL" aria-label="دوّر يسارًا"><svg><use href="#i-rot-l"/></svg></button>
+    </div>
     <div class="zoom">
       <button class="icon-btn sm" id="zoomOut" aria-label="تصغير"><svg><use href="#i-minus"/></svg></button>
       <button class="zoom-val" id="zoomVal">100%</button>
@@ -173,6 +179,8 @@
   <button data-m="bookmark"><svg><use href="#i-bookmark"/></svg><span id="mBookmark">ضع علامة على هذه الصفحة</span></button>
   <button data-m="goto"><svg><use href="#i-fit"/></svg><span>اذهب إلى صفحة</span></button>
   <button data-m="layout"><svg><use href="#i-layout"/></svg><span>طريقة العرض: طولي، عرضي، صفحتان، أربع</span></button>
+  <button data-m="rotR"><svg><use href="#i-rot-r"/></svg><span>دوّر الصفحات يمينًا</span></button>
+  <button data-m="rotL"><svg><use href="#i-rot-l"/></svg><span>دوّر الصفحات يسارًا</span></button>
   <button data-m="fit"><svg><use href="#i-fit"/></svg><span>ملاءمة العرض</span></button>
   <button data-m="mode"><svg><use href="#i-moon"/></svg><span id="mMode">الوضع: عادي</span></button>
   <hr>
