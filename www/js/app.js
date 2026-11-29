@@ -349,13 +349,14 @@ function switchDoc(doc) {
   if (!$('#panel').hidden) renderPanel();
 }
 // مقاس الصفحة كما تُعرض بعد التدوير (٩٠ و٢٧٠ يتبادل فيهما العرض والطول)
+const MINZ = .03; // أقل تكبير: يكفي لصفحات الصور الضخمة
 const turned = doc => (doc.rot || 0) % 180 !== 0;
 const dim = (doc, i) => { const s = doc.sizes[i] || doc.sizes[0]; return turned(doc) ? { w: s.h, h: s.w } : s; };
 function fitScale(doc) {
   const L = layoutNow(doc);
-  if (L.per > 1) return clamp(spreadFit(doc, L.cols, L.rows), .25, 6);
+  if (L.per > 1) return clamp(spreadFit(doc, L.cols, L.rows), MINZ, 6);
   const w = viewer.clientWidth || innerWidth;
-  return clamp((w - 16) / dim(doc, 0).w, .25, 6);
+  return clamp((w - 16) / dim(doc, 0).w, MINZ, 6);
 }
 function buildPages() {
   const doc = S.cur;
@@ -551,7 +552,7 @@ async function goDest(dest) {
 
 function setScale(ns, fx, fy) {
   const doc = S.cur; if (!doc) return;
-  ns = clamp(ns, .25, 6);
+  ns = clamp(ns, MINZ, 6);
   const k = ns / doc.scale; if (Math.abs(k - 1) < .001) return;
   fx ??= viewer.clientWidth / 2; fy ??= viewer.clientHeight / 2;
   const sl = viewer.scrollLeft, st = viewer.scrollTop;
@@ -585,7 +586,7 @@ $('#zoomVal').onclick = () => { Sound.tap(); setScale(fitScale(S.cur)); S.cur._f
     if (!g || e.touches.length !== 2) return;
     e.preventDefault();
     const p = pts(e), m = mid(p);
-    g.k = clamp(dist(p) / g.d0, .25 / S.cur.scale, 6 / S.cur.scale);
+    g.k = clamp(dist(p) / g.d0, MINZ / S.cur.scale, 6 / S.cur.scale);
     g.dx = m.x - g.m0.x; g.dy = m.y - g.m0.y;
     pagesEl.style.transform = `translate(${g.dx}px,${g.dy}px) scale(${g.k})`;
   }, { passive: false });
@@ -593,7 +594,7 @@ $('#zoomVal').onclick = () => { Sound.tap(); setScale(fitScale(S.cur)); S.cur._f
     if (!g) return;
     const { k, dx, dy, fx, fy } = g; g = null;
     pagesEl.style.transform = ''; pagesEl.style.transformOrigin = '';
-    const doc = S.cur, ns = clamp(doc.scale * k, .25, 6), kk = ns / doc.scale;
+    const doc = S.cur, ns = clamp(doc.scale * k, MINZ, 6), kk = ns / doc.scale;
     const sl = viewer.scrollLeft, st = viewer.scrollTop;
     if (Math.abs(kk - 1) > .01) {
       doc.scale = ns; pageEls.forEach((el, i) => sizePage(i));
@@ -767,11 +768,57 @@ function rotateView(step) {
 }
 function updateRotLabel() {
   const r = S.cur?.rot || 0;
-  $('#btnRot').classList.toggle('on', !!r);
-  $('#btnRot').setAttribute('aria-label', 'دوّر يمينًا — ' + ROT_NAME[r]);
+  $$('.rail-rot').forEach(b => b.classList.toggle('on', +b.dataset.rot === r));
 }
-$('#btnRot').onclick = () => rotateView(90);
-$('#btnRotL').onclick = () => rotateView(-90);
+// الأزرار الأربعة تضع رأس الصفحة في الجهة المختارة مباشرة
+$$('.rail-rot').forEach(b => b.onclick = () => {
+  if (!S.cur) return;
+  let step = (+b.dataset.rot - (S.cur.rot || 0) + 360) % 360;
+  if (!step) return toast(ROT_NAME[S.cur.rot || 0]);
+  if (step === 270) step = -90;
+  rotateView(step);
+});
+
+/* ───────── المسطرة العائمة: تُسحب من مقبضها وتُطوى بلمسة ───────── */
+(() => {
+  const rail = $('#rail'), grip = $('#railGrip');
+  let st = { x: null, y: null, folded: false };
+  try { st = { ...st, ...JSON.parse(localStorage.getItem('sahl.rail') || '{}') }; } catch (e) {}
+  const save = () => { try { localStorage.setItem('sahl.rail', JSON.stringify(st)); } catch (e) {} };
+  const place = () => {
+    rail.classList.toggle('folded', !!st.folded);
+    if (st.x == null) { rail.style.left = ''; rail.style.top = ''; rail.classList.add('dock'); return; }
+    rail.classList.remove('dock');
+    const vr = viewer.getBoundingClientRect(), w = rail.offsetWidth, h = rail.offsetHeight;
+    const x = clamp(st.x, vr.left + 4, Math.max(vr.left + 4, vr.right - w - 4));
+    const y = clamp(st.y, vr.top + 4, Math.max(vr.top + 4, vr.bottom - h - 4));
+    rail.style.left = x + 'px'; rail.style.top = y + 'px';
+  };
+  let drag = null;
+  grip.addEventListener('pointerdown', e => {
+    const r = rail.getBoundingClientRect();
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, moved: false };
+    grip.setPointerCapture(e.pointerId);
+  });
+  grip.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true; rail.classList.add('dragging');
+    st.x = drag.ox + dx; st.y = drag.oy + dy; place();
+  });
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    rail.classList.remove('dragging');
+    if (!drag.moved) { st.folded = !st.folded; Sound.tap(); }
+    drag = null; place(); save();
+  };
+  grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+  // ضغطة مزدوجة على المقبض تعيد المسطرة إلى مكانها الأصلي
+  grip.addEventListener('dblclick', () => { st = { x: null, y: null, folded: false }; place(); save(); });
+  window.addEventListener('resize', () => place());
+  requestAnimationFrame(place);
+})();
 
 /* ───────── التعليقات: الرسم ───────── */
 function svgEl(tag, attrs, parent) {
