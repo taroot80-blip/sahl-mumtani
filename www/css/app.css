@@ -99,6 +99,25 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .viewer.drawing .pages{touch-action:none}
 .viewer.drawing .textLayer{pointer-events:none}
 .pages{display:flex;flex-direction:column;align-items:center;gap:12px;padding:12px 8px 120px;width:max-content;min-width:100%;transform-origin:0 0}
+.spread{display:grid;direction:rtl;gap:6px;justify-content:center;align-items:start}
+.spread>.page{direction:ltr}
+.pages.multi{gap:18px}
+.viewer.snap{scroll-snap-type:y mandatory}
+.viewer.snap .spread{scroll-snap-align:start;scroll-margin-top:8px}
+.spread.flip-next{animation:flipNext .42s var(--ease) both}
+.spread.flip-prev{animation:flipPrev .42s var(--ease) both}
+@keyframes flipNext{from{opacity:.4;transform:perspective(1400px) rotateY(-14deg) translateX(-24px)}to{opacity:1;transform:none}}
+@keyframes flipPrev{from{opacity:.4;transform:perspective(1400px) rotateY(14deg) translateX(24px)}to{opacity:1;transform:none}}
+.lay{display:flex;flex-direction:column;gap:14px}
+.lay-row{display:flex;flex-direction:column;gap:7px}
+.lay-row b{font-size:14px;color:var(--muted);font-weight:500}
+.lay-hint{font-size:12px;color:var(--muted);line-height:1.6}
+.lay.single .lay-row:nth-child(2),.lay.single .lay-check{opacity:.4;pointer-events:none}
+.lay-check{display:flex;align-items:center;gap:8px;font-size:14px}
+.lay-check input{width:20px;height:20px;accent-color:var(--g2)}
+.lay-prev{display:flex;align-items:center;gap:14px;background:var(--mint3);border-radius:14px;padding:12px;font-size:14px;font-weight:700;color:var(--g2)}
+.lay-mini{display:grid;gap:3px;direction:rtl}
+.lay-mini i{display:grid;place-items:center;width:26px;height:36px;background:#fff;border-radius:3px;box-shadow:0 1px 3px rgba(23,58,43,.2);font-style:normal;font-size:12px;color:var(--muted);animation:fadein .3s var(--ease) both}
 .page{position:relative;background:#fff;box-shadow:0 1px 3px rgba(23,58,43,.12),0 8px 20px rgba(23,58,43,.1);flex-shrink:0;border-radius:3px}
 .page.fresh{animation:fadein .3s var(--ease) both}
 @keyframes fadein{from{opacity:.3}to{opacity:1}}
