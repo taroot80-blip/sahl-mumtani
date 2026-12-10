@@ -139,15 +139,28 @@ async function openBytes(u8, name, opts = {}) {
   if (open) { showReader(); switchDoc(open); return; }
   showReader();
   setLoading(true, 'يُفتح «' + name + '»…');
-  let pdf;
+  let pdf, usedPw = false;
   try {
     const task = pdfjsLib.getDocument({
       data: u8.slice(), cMapUrl: LIB + 'cmaps/', cMapPacked: true, standardFontDataUrl: LIB + 'standard_fonts/',
       isEvalSupported: false, enableXfa: false,
     });
+    // فكّ الإغلاق: كلمة سر يدوية، أو تجربة تلقائية للكلمات الشائعة (مأخوذة من «PDF الحر»)
+    let auto = null;
     task.onPassword = (update, reason) => {
-      askPassword(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD).then(pw => {
-        if (pw == null) task.destroy(); else update(pw);
+      if (auto && auto.i < auto.list.length) {
+        setLoading(true, 'تجربة كلمة (' + fmtNum(auto.i + 1) + ' من ' + fmtNum(auto.list.length) + ')…');
+        update(auto.list[auto.i++]); return;
+      }
+      const autoFailed = !!auto; auto = null;
+      askPassword(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD, autoFailed).then(pw => {
+        if (pw == null) return task.destroy();
+        usedPw = true;
+        if (pw === AUTO_PW) {
+          auto = { list: pwCandidates(name), i: 0 };
+          setLoading(true, 'محاولة فتح تلقائي…');
+          update(auto.list[auto.i++]);
+        } else update(pw);
       });
     };
     pdf = await task.promise;
@@ -164,6 +177,7 @@ async function openBytes(u8, name, opts = {}) {
     id: uid(), key, name, size: u8.length, bytes: u8, pdf, numPages: pdf.numPages,
     sizes: [], annots: meta.annots || {}, bookmarks: meta.bookmarks || [], undo: [],
     lastPage: meta.lastPage || 0, scale: meta.scale || 0, text: [], scrollTop: null, _lay: meta.lay || null, rot: [90, 180, 270].includes(meta.rot) ? meta.rot : 0,
+    locked: usedPw || isEncrypted(u8), pwLocked: usedPw,
   };
   S.docs.push(doc);
   const p1 = await pdf.getPage(1); const v1 = p1.getViewport({ scale: 1 });
@@ -175,17 +189,33 @@ async function openBytes(u8, name, opts = {}) {
   renderTabs(); switchDoc(doc);
   fetchSizes(doc);
   Sound.ok(); flash();
+  if (doc.locked) toast(usedPw ? 'فُتح الملف وفُكّ إغلاقه · احفظ نسخة مفكوكة من «المزيد»' : 'الملف مقيَّد · احفظ نسخة مفكوكة من «المزيد»', 'ok');
 }
 
-function askPassword(wrong) {
+/* ───────── فكّ الإغلاق ───────── */
+const AUTO_PW = '\u0000auto';
+const COMMON_PW = ['1234', '12345', '123456', '1234567', '12345678', '123456789', '0000', '00000', '000000', '1111', '111111', '112233', '121212', 'password', 'Password', 'PASSWORD', 'pass', 'admin', 'user', 'pdf', 'PDF', '123', '321', 'qwerty', 'abc123', '123123', '654321', 'iloveyou', 'welcome', 'admin123', '12341234', '147258', '789456', '1q2w3e4r'];
+const pwCandidates = name => COMMON_PW.concat(name.replace(/\.pdf$/i, ''));
+// هل في الملف قاموس تشفير؟ (يكشف الملفات المقيّدة بالأذونات التي تُفتح دون كلمة سر)
+function isEncrypted(u8) {
+  const tail = u8.subarray(Math.max(0, u8.length - 262144));
+  const s = new TextDecoder('latin1').decode(tail);
+  if (/\/Encrypt[\s\/<\d]/.test(s)) return true;
+  return u8.length > 262144 && /\/Encrypt[\s\/<\d]/.test(new TextDecoder('latin1').decode(u8.subarray(0, 262144)));
+}
+
+function askPassword(wrong, autoFailed) {
   const wrap = document.createElement('div');
-  wrap.innerHTML = `<p>${wrong ? 'كلمة السر غير صحيحة. أعد كتابتها.' : 'هذا الملف محمي بكلمة سر.'}</p>
+  const msg = autoFailed ? 'لم تنجح الكلمات الشائعة. اكتب كلمة السر يدويًا.' : wrong ? 'كلمة السر غير صحيحة. أعد كتابتها.' : 'هذا الملف محمي بكلمة سر. اكتبها لفتحه، أو جرّب الفتح التلقائي بالكلمات الشائعة.';
+  wrap.innerHTML = `<p>${msg}</p>
     <div class="field" style="margin-top:12px"><label for="pw">كلمة سر الملف</label><input id="pw" type="password" autocomplete="off"></div>`;
+  const actions = [{ label: 'افتح', value: 'ok', cls: 'gold' }];
+  if (!autoFailed) actions.push({ label: 'فتح تلقائي', value: 'auto' });
+  actions.push({ label: 'إلغاء', value: 'cancel' });
   return dialog({
-    title: 'ملف محمي', body: wrap,
-    actions: [{ label: 'افتح', value: 'ok', cls: 'gold' }, { label: 'إلغاء', value: 'cancel' }],
+    title: 'ملف محمي', body: wrap, actions,
     onOpen: b => setTimeout(() => $('#pw', b).focus(), 60),
-  }).then(v => v === 'ok' ? $('#pw', wrap).value : null);
+  }).then(v => v === 'auto' ? AUTO_PW : v === 'ok' ? $('#pw', wrap).value : null);
 }
 
 async function fetchSizes(doc) {
@@ -1491,7 +1521,7 @@ function closeMenu() { menu.hidden = true; if ($('#panel').hidden) $('#scrim').h
 function closeAllPop() { closeMenu(); closePanel(); hideSelPop(); }
 $('#btnMore').onclick = () => {
   if (!menu.hidden) return closeMenu();
-  Sound.pop(); updateBookmarkLabel(); updateModeLabel();
+  Sound.pop(); updateBookmarkLabel(); updateModeLabel(); $('#mUnlock').hidden = !S.cur?.locked;
   menu.hidden = false; $('#scrim').hidden = false;
 };
 menu.addEventListener('click', e => {
@@ -1507,6 +1537,7 @@ menu.addEventListener('click', e => {
   else if (m === 'mode') cycleMode();
   else if (m === 'save') exportPdf('save');
   else if (m === 'share') exportPdf('share');
+  else if (m === 'unlock') exportUnlocked('save');
   else if (m === 'img') exportImage();
   else if (m === 'props') showProps();
 });
@@ -1537,7 +1568,7 @@ async function showProps() {
     ['عدد الصفحات', fmtNum(doc.numPages)], ['الحجم', fmtSize(doc.size)],
     ['قياس الصفحة', `${fmtNum(Math.round(s.w / 72 * 25.4))} × ${fmtNum(Math.round(s.h / 72 * 25.4))} مم`],
     ['أنشأه', info.Creator || '—'], ['المنتِج', info.Producer || '—'], ['تاريخ الإنشاء', d(info.CreationDate)],
-    ['إصدار PDF', info.PDFFormatVersion || '—'], ['تعليقاتك', fmtNum(n)],
+    ['إصدار PDF', info.PDFFormatVersion || '—'], ['الحماية', doc.pwLocked ? 'بكلمة سر (فُكّت)' : doc.locked ? 'مقيَّد بأذونات' : 'غير محمي'], ['تعليقاتك', fmtNum(n)],
   ];
   dialog({ title: 'خصائص الملف', body: `<dl class="props">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` });
 }
@@ -1602,8 +1633,47 @@ function wrap(ctx, text, max) {
 }
 const canvasBytes = (c, type = 'image/png', q) => new Promise(r => c.toBlob(b => b.arrayBuffer().then(x => r(new Uint8Array(x))), type, q));
 
+// نسخة مفكوكة الإغلاق: تُرسم كل صفحة من جديد (مع التعليقات والتدوير) في ملف جديد بلا كلمة سر ولا قيود
+async function buildUnlocked(doc) {
+  if (!window.PDFLib) throw new Error('pdf-lib');
+  await document.fonts.ready;
+  const { PDFDocument, degrees } = window.PDFLib;
+  const out = await PDFDocument.create();
+  for (let i = 0; i < doc.numPages; i++) {
+    setLoading(true, 'فكّ الإغلاق: صفحة ' + fmtNum(i + 1) + ' من ' + fmtNum(doc.numPages) + '…');
+    const page = await doc.pdf.getPage(i + 1), v1 = page.getViewport({ scale: 1 });
+    const k = Math.min(2.5, 2600 / Math.max(v1.width, v1.height)), vp = page.getViewport({ scale: k });
+    const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    if (doc.annots[i]?.length) { ctx.save(); ctx.scale(k, k); paintAnnots(ctx, doc.annots[i], doc.sizes[i]); ctx.restore(); }
+    const img = await out.embedJpg(await canvasBytes(c, 'image/jpeg', .9));
+    c.width = c.height = 0;
+    const p = out.addPage([v1.width, v1.height]);
+    p.drawImage(img, { x: 0, y: 0, width: v1.width, height: v1.height });
+    if (doc.rot) p.setRotation(degrees(doc.rot));
+    if (i % 4 === 3) await sleep(0);
+  }
+  try { const info = (await doc.pdf.getMetadata()).info || {}; if (info.Title) out.setTitle(String(info.Title)); if (info.Author) out.setAuthor(String(info.Author)); } catch (e) {}
+  out.setProducer('السهل الممتنع');
+  return await out.save();
+}
+async function exportUnlocked(mode) {
+  const doc = S.cur; if (!doc) return;
+  setLoading(true, 'يُفكّ الإغلاق…');
+  try {
+    const out = await buildUnlocked(doc);
+    setLoading(false);
+    await deliver(doc.name.replace(/\.pdf$/i, '') + ' - مفكوك.pdf', out, 'application/pdf', mode);
+  } catch (e) {
+    console.error(e); setLoading(false); Sound.err();
+    dialog({ title: 'تعذّر فكّ الإغلاق', body: '<p>لم تُجهَّز النسخة المفكوكة. جرّب «صدّر هذه الصفحة صورة» بدلًا منها.</p>' });
+  }
+}
+
 async function exportPdf(mode) {
   const doc = S.cur; if (!doc) return;
+  if (doc.locked) return exportUnlocked(mode); // الملف المقفل لا يُعدَّل في مكانه، فتُحفظ منه نسخة مفكوكة
   const pages = Object.keys(doc.annots).map(Number).filter(i => doc.annots[i]?.length);
   setLoading(true, 'تُجهَّز النسخة…');
   try {
