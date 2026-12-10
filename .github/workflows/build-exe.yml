@@ -1,0 +1,32 @@
+name: Build EXE
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'www/**'
+      - 'desktop/**'
+      - 'package.json'
+      - 'build/icon.ico'
+      - '.github/workflows/build-exe.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm install --no-audit --no-fund
+      - name: بناء النسخة المحمولة (Portable)
+        run: npx electron-builder --win portable
+      - name: Publish latest EXE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release delete sahl-exe-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create sahl-exe-latest dist/sahl.exe \
+            --title "السهل الممتنع — أحدث EXE (ويندوز)" \
+            --notes "sahl.exe نسخة ويندوز محمولة (Portable) تعمل دون تثبيت، مهيأة للشاشة الذكية في الفصل."
