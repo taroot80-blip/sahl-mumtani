@@ -27,7 +27,7 @@ jobs:
         env:
           KS_B64: ${{ secrets.KS_B64 }}
           KS_PASSWORD: ${{ secrets.KS_PASSWORD }}
-          KS_ALIAS: sahl
+          KS_ALIAS: sahl-mumtani-upload
           KS_FILE: sahl-upload.jks
         run: |
           mkdir -p ../out
